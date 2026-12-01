@@ -62,6 +62,42 @@ h2{font-size:15px;margin:0 0 12px}
 .kpi .v{font-size:22px;font-weight:700;margin-top:6px;font-variant-numeric:tabular-nums}
 .kpi .s{color:var(--muted);font-size:12px;margin-top:4px}
 @media(max-width:860px){.kpis{grid-template-columns:repeat(2,1fr)}}
+/* painel: filtros, variação e gráficos */
+.kpis.k5{grid-template-columns:repeat(5,1fr)}
+@media(max-width:1100px){.kpis.k5{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:860px){.kpis.k5{grid-template-columns:repeat(2,1fr)}}
+.kpi .s .vr{font-weight:700;margin-right:4px}
+.vr.up{color:var(--ok)} .vr.down{color:var(--bad)}
+.pfiltros{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.pfiltros .mesnav{display:flex;align-items:center;gap:4px}
+.pfiltros .mesnav select{min-width:160px}
+.pfiltros .mesnav .btn{padding:8px 11px;line-height:1}
+.pfiltros .btn[disabled]{opacity:.4;cursor:default}
+.graf-grid{display:grid;grid-template-columns:3fr 2fr;gap:16px;margin-bottom:20px}
+.graf-grid .card h2{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.graf-grid .card h2 small{font-weight:400;color:var(--muted);font-size:12px}
+.graf-col{display:grid;gap:16px;align-content:start}
+@media(max-width:860px){.graf-grid{grid-template-columns:1fr}}
+.gbar svg{width:100%;height:auto;display:block;overflow:visible}
+.gbar .ax{font-size:13px;fill:var(--muted);font-family:Lato,system-ui,sans-serif}
+.gbar .ax.sel{fill:var(--ink);font-weight:700}
+.gbar .grid-l{stroke:var(--line);stroke-width:1}
+.gbar .bar{fill:#A9C2CB}
+.gbar .bar.sel{fill:var(--brand)}
+.gbar .hit{fill:transparent;cursor:pointer}
+.gbar .hit:hover + .bar,.gbar g.col:hover .bar{fill:#7FA3B0}
+.gbar g.col:hover .bar.sel{fill:var(--brand)}
+.gbar .vl{font-size:12px;font-weight:700;fill:var(--ink);font-family:Lato,system-ui,sans-serif}
+.hb{display:grid;gap:9px}
+.hb-row{display:grid;grid-template-columns:minmax(90px,38%) 1fr auto;gap:10px;align-items:center;font-size:13px;cursor:default}
+.hb-row .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
+.hb-row .tr{height:12px;border-radius:0 4px 4px 0;background:transparent}
+.hb-row .fl{height:100%;min-width:2px;border-radius:0 4px 4px 0;background:var(--mw-azul-mar)}
+.hb-row:hover .fl{background:var(--brand)}
+.hb-row .vv{font-variant-numeric:tabular-nums;color:var(--muted);text-align:right;white-space:nowrap}
+.hb-vazio{color:var(--muted);font-size:13px;padding:14px 0}
+#gTip{position:fixed;z-index:50;pointer-events:none;background:var(--mw-tinta);color:#fff;border-radius:8px;padding:8px 10px;font-size:12.5px;line-height:1.45;box-shadow:0 8px 20px rgba(16,24,40,.2);max-width:260px}
+#gTip b{font-weight:700}
 /* buttons */
 .btn{border:1px solid var(--line);background:var(--card);padding:9px 14px;border-radius:8px;cursor:pointer;font-weight:500;color:var(--ink);display:inline-flex;align-items:center;gap:6px}
 .btn:hover{background:#f9fafb}
@@ -687,25 +723,115 @@ async function recarregarLista(){ try{ await carregar(); const y=window.scrollY;
 setInterval(()=>{ if(S.papel && $('#modal').classList.contains('hidden') && !['nova','favorecidos'].includes(S.tab)) recarregar(); }, 60000);
 
 // ================= ADMIN: PAINEL =================
+const chaveMes = d => { d=new Date(d); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); };
+const somaMes = (k,n) => { const [y,m]=k.split('-').map(Number); return chaveMes(new Date(y,m-1+n,1)); };
+const nomeMesP = (k,fmt) => { const [y,m]=k.split('-').map(Number); return new Date(y,m-1,1).toLocaleDateString('pt-BR', fmt||{month:'long',year:'numeric'}).replace('.',''); };
+const brlCurto = v => { v=Number(v||0); const f=(x,s)=>'R$ '+x.toLocaleString('pt-BR',{maximumFractionDigits:1})+s;
+  return v>=1e6 ? f(v/1e6,' mi') : v>=1e3 ? f(v/1e3,' mil') : 'R$ '+Math.round(v).toLocaleString('pt-BR'); };
+// dica flutuante dos gráficos (mouse e toque)
+function ligarDicas(raiz){
+  let tip=$('#gTip'); if(!tip){ tip=document.createElement('div'); tip.id='gTip'; tip.className='hidden'; document.body.appendChild(tip); }
+  tip.classList.add('hidden');
+  const pos=e=>{ const x=e.clientX, y=e.clientY, w=tip.offsetWidth, h=tip.offsetHeight;
+    tip.style.left=Math.max(8,Math.min(x+14, innerWidth-w-8))+'px'; tip.style.top=(y-h-12<8 ? y+16 : y-h-12)+'px'; };
+  raiz.querySelectorAll('[data-tip]').forEach(el=>{
+    el.addEventListener('pointerenter',e=>{ tip.innerHTML=el.dataset.tip; tip.classList.remove('hidden'); pos(e); });
+    el.addEventListener('pointermove',pos);
+    el.addEventListener('pointerleave',()=>tip.classList.add('hidden'));
+  });
+}
+// barras verticais: um valor por mês, mês escolhido em destaque
+function grafMeses(serie, sel){
+  const W=720, H=230, ml=58, mr=8, mt=22, mb=28, iw=W-ml-mr, ih=H-mt-mb;
+  const max=Math.max(...serie.map(s=>s.fat), 1);
+  const passo=[1,2,2.5,5,10].map(m=>m*Math.pow(10,Math.floor(Math.log10(max/4)))).find(p=>p*4>=max) || max/4;
+  const topo=passo*4, y=v=>mt+ih-(v/topo)*ih, bw=iw/serie.length, larg=Math.max(6,Math.min(36,bw-10));
+  let g='';
+  for(let i=0;i<=4;i++){ const v=passo*i, yy=y(v);
+    g+=`<line class="grid-l" x1="${ml}" x2="${W-mr}" y1="${yy}" y2="${yy}"/><text class="ax" x="${ml-8}" y="${yy+4}" text-anchor="end">${brlCurto(v)}</text>`; }
+  serie.forEach((s,i)=>{
+    const cx=ml+bw*i+bw/2, x=cx-larg/2, h=Math.max(0,ih-(y(s.fat)-mt)), yt=mt+ih-h, r=Math.min(4,h);
+    const ehSel=s.k===sel;
+    const d = h>0 ? `M${x},${mt+ih} V${yt+r} Q${x},${yt} ${x+r},${yt} H${x+larg-r} Q${x+larg},${yt} ${x+larg},${yt+r} V${mt+ih} Z` : '';
+    const rot = nomeMesP(s.k,{month:'short'}) + (s.k.endsWith('-01')||i===0 ? ' '+s.k.slice(2,4) : '');
+    const dica = `<b>${nomeMesP(s.k).replace(/^./,c=>c.toUpperCase())}</b><br>Faturamento: <b>${brl(s.fat)}</b><br>Volume repassado: ${brl(s.vol)}<br>${s.n} ordem(ns) concluída(s)`;
+    g+=`<g class="col" data-mes="${s.k}" data-tip="${esc(dica)}"><rect class="hit" x="${ml+bw*i}" y="${mt}" width="${bw}" height="${ih+mb}"/>`
+      + (d?`<path class="bar${ehSel?' sel':''}" d="${d}"/>`:'')
+      + (ehSel && s.fat>0 ? `<text class="vl" x="${cx}" y="${yt-7}" text-anchor="middle">${brlCurto(s.fat)}</text>` : '')
+      + `<text class="ax${ehSel?' sel':''}" x="${cx}" y="${H-8}" text-anchor="middle">${rot}</text></g>`;
+  });
+  g+=`<line x1="${ml}" x2="${W-mr}" y1="${mt+ih}" y2="${mt+ih}" stroke="var(--mw-cinza)" stroke-width="1"/>`;
+  return `<div class="gbar"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Faturamento mês a mês">${g}</svg></div>`;
+}
+// barras horizontais com rótulo e valor
+function grafLinhas(itens, fmt, vazio){
+  if(!itens.length) return `<div class="hb-vazio">${vazio}</div>`;
+  const max=Math.max(...itens.map(i=>i.v),1);
+  return `<div class="hb">${itens.map(i=>`<div class="hb-row" data-tip="${esc(i.tip||`<b>${esc(i.nome)}</b><br>${fmt(i.v)}`)}">
+    <span class="nm" title="${esc(i.nome)}">${esc(i.nome)}</span><span class="tr"><span class="fl" style="display:block;width:${(i.v/max*100).toFixed(1)}%"></span></span><span class="vv">${fmt(i.v)}</span></div>`).join('')}</div>`;
+}
 function vPainel(){
-  const now=new Date(), ini=new Date(now.getFullYear(),now.getMonth(),1);
-  const conc = S.ordens.filter(o=>o.status==='concluida');
-  const mes = conc.filter(o=>new Date(o.concluida_em)>=ini);
-  const pipe = S.ordens.filter(o=>['enviada','nota_emitida','pago_cliente','favorecidos_pagos'].includes(o.status));
-  const cnt = s => S.ordens.filter(o=>o.status===s).length;
-  const fatMes = mes.reduce((a,o)=>a+Number(o.valor_taxa),0);
-  const fatPipe = pipe.reduce((a,o)=>a+Number(o.valor_taxa),0);
-  const volMes = mes.reduce((a,o)=>a+Number(o.valor_pagamento),0);
-  const acao = S.ordens.filter(o=>['enviada','pago_cliente','favorecidos_pagos'].includes(o.status));
+  const hoje=chaveMes(new Date()), cli=S.painelCli||'';
+  const ords=S.ordens.filter(o=>!cli||o.cliente_id===cli);
+  // meses do filtro: da ordem mais antiga até o mês atual
+  let primeiro=hoje; S.ordens.forEach(o=>{ const k=chaveMes(o.created_at); if(k<primeiro) primeiro=k; });
+  const meses=[]; for(let k=hoje; k>=primeiro && meses.length<60; k=somaMes(k,-1)) meses.push(k);
+  const sel=meses.includes(S.painelMes)?S.painelMes:hoje, antK=somaMes(sel,-1);
+  const conc=ords.filter(o=>o.status==='concluida' && o.concluida_em);
+  const resumo=k=>{ const l=conc.filter(o=>chaveMes(o.concluida_em)===k);
+    return {k, lista:l, n:l.length, fat:l.reduce((a,o)=>a+Number(o.valor_taxa||0),0), vol:l.reduce((a,o)=>a+Number(o.valor_pagamento||0),0)}; };
+  const atual=resumo(sel), ant=resumo(antK);
+  const criadas=ords.filter(o=>chaveMes(o.created_at)===sel), criadasAnt=ords.filter(o=>chaveMes(o.created_at)===antK).length;
+  const pipe=ords.filter(o=>['enviada','nota_emitida','pago_cliente','favorecidos_pagos'].includes(o.status));
+  const fatPipe=pipe.reduce((a,o)=>a+Number(o.valor_taxa||0),0);
+  const acao=ords.filter(o=>['enviada','pago_cliente','favorecidos_pagos'].includes(o.status));
+  const cnt=s=>ords.filter(o=>o.status===s).length;
+  const campAn=S.camps.filter(c=>c.status==='em_analise' && (!cli||c.cliente_id===cli)).length;
+  const delta=(a,b)=>{ if(!b) return a?'<span class="vr up">novo</span>':''; const p=(a-b)/b*100;
+    return `<span class="vr ${p>=0?'up':'down'}">${p>=0?'▲':'▼'} ${Math.abs(p).toLocaleString('pt-BR',{maximumFractionDigits:0})}%</span>`; };
+  const nAnt=nomeMesP(antK,{month:'short'});
+  // gráfico 1: 12 meses terminando no mês escolhido
+  const serie=[]; for(let i=11;i>=0;i--) serie.push(resumo(somaMes(sel,-i)));
+  // gráfico 2: ordens abertas no mês, por etapa
+  const etapas=Object.keys(ST).map(s=>({nome:ST[s].l, v:criadas.filter(o=>o.status===s).length})).filter(e=>e.v>0);
+  // gráfico 3: faturamento do mês por cliente (ou por campanha, se um cliente estiver escolhido)
+  const grupo={}; atual.lista.forEach(o=>{ const nome = cli ? (o.prem_campanhas?.nome ? (o.prem_campanhas.numero?'#'+o.prem_campanhas.numero+' ':'')+o.prem_campanhas.nome : 'Sem campanha') : (o.prem_clientes?.nome||'—');
+    grupo[nome]=grupo[nome]||{v:0,n:0,vol:0}; grupo[nome].v+=Number(o.valor_taxa||0); grupo[nome].n++; grupo[nome].vol+=Number(o.valor_pagamento||0); });
+  let top=Object.entries(grupo).map(([nome,g])=>({nome,v:g.v,tip:`<b>${esc(nome)}</b><br>Faturamento: <b>${brl(g.v)}</b><br>Volume: ${brl(g.vol)}<br>${g.n} ordem(ns)`})).sort((a,b)=>b.v-a.v);
+  if(top.length>6){ const resto=top.slice(5); top=top.slice(0,5).concat([{nome:`Outros (${resto.length})`, v:resto.reduce((a,i)=>a+i.v,0)}]); }
+  const nomeSel=nomeMesP(sel), ehAtual=sel===hoje;
   $('#main').innerHTML = `
-    <div class="toolbar"><h1 style="margin:0">Painel</h1><div class="spacer"></div><button class="btn sm" onclick="recarregar()">Atualizar</button></div>
-    <div class="grid kpis">
-      <div class="card kpi"><div class="l">Faturamento do mês</div><div class="v">${brl(fatMes)}</div><div class="s">${mes.length} ordens concluídas</div></div>
-      <div class="card kpi"><div class="l">Faturamento em andamento</div><div class="v">${brl(fatPipe)}</div><div class="s">${pipe.length} ordens abertas</div></div>
-      <div class="card kpi"><div class="l">Volume pago no mês</div><div class="v">${brl(volMes)}</div><div class="s">repassado aos favorecidos</div></div>
-      <div class="card kpi"><div class="l">Precisam de você</div><div class="v">${acao.length + S.camps.filter(c=>c.status==='em_analise').length}</div><div class="s">${cnt('enviada')} cobrar · ${cnt('pago_cliente')} pagar · ${cnt('favorecidos_pagos')} emitir NF · ${S.camps.filter(c=>c.status==='em_analise').length} campanha(s) p/ aprovar</div></div>
+    <div class="toolbar"><h1 style="margin:0">Painel</h1><div class="spacer"></div>
+      <div class="pfiltros">
+        <div class="mesnav"><button class="btn sm" id="pmAnt" title="Mês anterior" ${sel===meses[meses.length-1]?'disabled':''}>‹</button>
+          <select id="pMes" aria-label="Mês">${meses.map(k=>`<option value="${k}">${nomeMesP(k).replace(/^./,c=>c.toUpperCase())}${k===hoje?' (atual)':''}</option>`).join('')}</select>
+          <button class="btn sm" id="pmProx" title="Próximo mês" ${ehAtual?'disabled':''}>›</button></div>
+        <select id="pCli" aria-label="Cliente"><option value="">Todos os clientes</option>${S.clientes.map(c=>`<option value="${c.id}">${esc(c.nome)}</option>`).join('')}</select>
+        <button class="btn sm" onclick="recarregar()">Atualizar</button>
+      </div></div>
+    <div class="grid kpis k5">
+      <div class="card kpi"><div class="l">Faturamento · ${nomeMesP(sel,{month:"long"}).replace(/^./,c=>c.toUpperCase())}</div><div class="v">${brl(atual.fat)}</div><div class="s">${delta(atual.fat,ant.fat)}vs ${nAnt} (${brlCurto(ant.fat)})</div></div>
+      <div class="card kpi"><div class="l">Volume repassado</div><div class="v">${brl(atual.vol)}</div><div class="s">${delta(atual.vol,ant.vol)}vs ${nAnt}</div></div>
+      <div class="card kpi"><div class="l">Ordens no mês</div><div class="v">${criadas.length}</div><div class="s">${delta(criadas.length,criadasAnt)}${atual.n} concluída(s) · taxa média ${pct(atual.vol?atual.fat/atual.vol*100:0)}</div></div>
+      <div class="card kpi"><div class="l">Em andamento (hoje)</div><div class="v">${brl(fatPipe)}</div><div class="s">${pipe.length} ordem(ns) aberta(s)</div></div>
+      <div class="card kpi"><div class="l">Precisam de você</div><div class="v">${acao.length+campAn}</div><div class="s">${cnt('enviada')} cobrar · ${cnt('pago_cliente')} pagar · ${cnt('favorecidos_pagos')} emitir NF · ${campAn} campanha(s)</div></div>
     </div>
-    <div class="card"><h2>Fila de ação</h2>${tabelaOrdens(acao, true)}</div>`;
+    <div class="graf-grid">
+      <div class="card"><h2>Faturamento mês a mês <small>últimos 12 meses · clique num mês para filtrar</small></h2>${grafMeses(serie, sel)}
+        <div style="margin-top:8px;text-align:right"><button class="btn sm" id="pDet">Ver detalhes de ${nomeMesP(sel,{month:'long'})} em Faturamento</button></div></div>
+      <div class="graf-col">
+        <div class="card"><h2>${cli?'Por campanha':'Por cliente'} <small>faturamento · ${nomeSel}</small></h2>${grafLinhas(top, brlCurto, 'Nenhuma ordem concluída neste mês.')}</div>
+        <div class="card"><h2>Ordens do mês por etapa <small>${criadas.length} aberta(s) em ${nomeMesP(sel,{month:'short'})}</small></h2>${grafLinhas(etapas, v=>String(v), 'Nenhuma ordem aberta neste mês.')}</div>
+      </div>
+    </div>
+    <div class="card"><h2>Fila de ação${cli?' · '+esc(S.clientes.find(c=>c.id===cli)?.nome||''):''}</h2>${tabelaOrdens(acao, true)}</div>`;
+  const irMes=k=>{ S.painelMes=k; vPainel(); };
+  $('#pMes').value=sel; $('#pMes').onchange=e=>irMes(e.target.value);
+  $('#pCli').value=cli; $('#pCli').onchange=e=>{ S.painelCli=e.target.value; vPainel(); };
+  $('#pmAnt').onclick=()=>irMes(somaMes(sel,-1)); $('#pmProx').onclick=()=>irMes(somaMes(sel,1));
+  $('#pDet').onclick=()=>{ S.fatMes=sel; ir('faturamento'); };
+  document.querySelectorAll('.gbar g.col').forEach(g=>g.onclick=()=>{ if(meses.includes(g.dataset.mes)) irMes(g.dataset.mes); });
+  ligarDicas($('#main'));
   ligarLinhas();
 }
 
@@ -1965,7 +2091,7 @@ function vFaturamento(){
   const porMes={}; conc.forEach(o=>{ const d=new Date(o.concluida_em), k=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
     porMes[k]=porMes[k]||{n:0,vol:0,fat:0}; porMes[k].n++; porMes[k].vol+=Number(o.valor_pagamento); porMes[k].fat+=Number(o.valor_taxa); });
   const meses=Object.keys(porMes).sort().reverse();
-  const sel = S.fatMes || meses[0] || '';
+  const sel = meses.includes(S.fatMes) ? S.fatMes : (meses[0] || '');
   const doMes = conc.filter(o=>{const d=new Date(o.concluida_em);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')===sel;});
   const porCli={}; doMes.forEach(o=>{const k=o.prem_clientes?.nome||'—'; porCli[k]=porCli[k]||{n:0,vol:0,fat:0}; porCli[k].n++; porCli[k].vol+=Number(o.valor_pagamento); porCli[k].fat+=Number(o.valor_taxa);});
   const nomeMes=k=>{ if(!k) return ''; const [y,m]=k.split('-'); return new Date(y,m-1,1).toLocaleDateString('pt-BR',{month:'long',year:'numeric'}); };
