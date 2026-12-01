@@ -98,6 +98,23 @@ h2{font-size:15px;margin:0 0 12px}
 .hb-vazio{color:var(--muted);font-size:13px;padding:14px 0}
 #gTip{position:fixed;z-index:50;pointer-events:none;background:var(--mw-tinta);color:#fff;border-radius:8px;padding:8px 10px;font-size:12.5px;line-height:1.45;box-shadow:0 8px 20px rgba(16,24,40,.2);max-width:260px}
 #gTip b{font-weight:700}
+/* acerto entre sócios */
+.ac-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:20px;align-items:start}
+@media(max-width:860px){.ac-grid{grid-template-columns:1fr}}
+.ac-calc{width:100%;border-collapse:collapse}
+.ac-calc td{padding:9px 0;border-bottom:1px solid var(--line);vertical-align:middle}
+.ac-calc td.num{padding-left:12px}
+.ac-calc tr.tot td{border-bottom:0;border-top:2px solid var(--ink);font-weight:700;font-size:16px;padding-top:12px}
+.ac-pct{display:inline-flex;align-items:center;gap:4px;margin-left:4px}
+.ac-pct input{width:68px;padding:5px 8px;text-align:right}
+.ac-partes{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-top:14px}
+.ac-parte{background:var(--brand-2);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:2px}
+.ac-parte span{font-size:12px;color:var(--muted)} .ac-parte b{font-family:var(--serif);font-size:21px;color:var(--brand);font-variant-numeric:tabular-nums}
+.ac-desp-form{display:grid;grid-template-columns:1fr 1fr;gap:0 12px;margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+.ac-pix{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin-bottom:12px}
+.ac-socio-top{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:10px}
+.ac-val{font-family:var(--serif);font-size:26px;font-weight:600;font-variant-numeric:tabular-nums}
+.ac-pix .pixqr{width:170px;height:170px}
 /* buttons */
 .btn{border:1px solid var(--line);background:var(--card);padding:9px 14px;border-radius:8px;cursor:pointer;font-weight:500;color:var(--ink);display:inline-flex;align-items:center;gap:6px}
 .btn:hover{background:#f9fafb}
@@ -643,7 +660,7 @@ async function iniciar(){
   show('vApp');
   $('#who').textContent = S.user.email + (S.papel==='admin'?' · admin':'');
   if(S.papel==='admin'){
-    montarNav([['painel','Painel'],['ordens','Ordens'],['campanhas','Campanhas'],['clientes','Clientes'],['faturamento','Faturamento'],['indicadores','Indicadores'],['favorecidos','Favorecidos'],['nova','Nova ordem'],['contrato','Contrato'],['equipe','Equipe'],['ajuda','Ajuda']]);
+    montarNav([['painel','Painel'],['ordens','Ordens'],['campanhas','Campanhas'],['clientes','Clientes'],['faturamento','Faturamento'],['acerto','Acerto'],['indicadores','Indicadores'],['favorecidos','Favorecidos'],['nova','Nova ordem'],['contrato','Contrato'],['equipe','Equipe'],['ajuda','Ajuda']]);
     await carregar(); ir(S.tab||'painel'); iniciarNotificacoes(); abrirPeloHash();
   } else {
     const { data:c } = await sb.from('prem_clientes').select('*').eq('id',S.clienteId).single();
@@ -706,7 +723,7 @@ else addEventListener('resize',()=>{ clearTimeout(_tNav); _tNav=setTimeout(ajust
 if(document.fonts) document.fonts.ready.then(()=>ajustarNav());
 function ir(tab){
   S.tab=tab; marcarNav();
-  ({painel:vPainel, ordens:vOrdens, clientes:vClientes, faturamento:vFaturamento, indicadores:vIndicadores, minhas:vMinhas, nova:vNova, favorecidos:vFavorecidos, campanhas:vCampanhas, equipe:vEquipe, ajuda:vAjuda, contrato:()=>{ if(S.papel==='admin') vContratoAdmin(); else { S.tab='minhas'; vMinhas(); marcarNav(); verContratoAssinado(S.clienteId); } }}[tab])();
+  ({painel:vPainel, ordens:vOrdens, clientes:vClientes, faturamento:vFaturamento, acerto:vAcerto, indicadores:vIndicadores, minhas:vMinhas, nova:vNova, favorecidos:vFavorecidos, campanhas:vCampanhas, equipe:vEquipe, ajuda:vAjuda, contrato:()=>{ if(S.papel==='admin') vContratoAdmin(); else { S.tab='minhas'; vMinhas(); marcarNav(); verContratoAssinado(S.clienteId); } }}[tab])();
 }
 
 // ================= DADOS =================
@@ -2083,6 +2100,199 @@ function registrarPagtoComissao(indId, mes){
     const {error}=await sb.from('prem_comissoes').update({status:'paga', pago_em:data, comprovante:comp, nf_numero:nfNum, nf_arquivo:nfArq}).in('id', lista.map(c=>c.id)).eq('status','a_pagar');
     if(error) throw error; fecharModal(); toast('Pagamento registrado.'); recarregar();
   });
+}
+
+// ================= ADMIN: ACERTO ENTRE SÓCIOS =================
+const DESP_CATS=['Hospedagem do site','IA','Domínio','Contabilidade','Tarifas bancárias','Marketing','Outros'];
+const r2 = v => Math.round(Number(v||0)*100)/100;
+// imposto sobre a receita; o resultado é dividido igual, centavo que sobra vai para o primeiro sócio
+function calcAcerto(receita, comissoes, pct, despesas, n){
+  const imposto=r2(receita*pct/100), resultado=r2(receita-comissoes-imposto-despesas);
+  const c=Math.round(resultado*100), base=Math.trunc(c/(n||1)), resto=c-base*(n||1);
+  const partes=Array.from({length:n||0},(_,i)=>(base+(i<Math.abs(resto)?Math.sign(resto):0))/100);
+  return {imposto, resultado, partes};
+}
+async function vAcerto(){
+  const hoje=chaveMes(new Date()), mesPassado=somaMes(hoje,-1);
+  let primeiro=mesPassado; S.ordens.forEach(o=>{ const k=chaveMes(o.created_at); if(k<primeiro) primeiro=k; });
+  const meses=[]; for(let k=hoje; k>=primeiro && meses.length<60; k=somaMes(k,-1)) meses.push(k);
+  const sel=meses.includes(S.acertoMes)?S.acertoMes:mesPassado, comp=sel+'-01';
+  const vez=(S._acVez=(S._acVez||0)+1);
+  $('#main').innerHTML='<div class="card empty">Carregando o acerto…</div>';
+  const [rs, rd, ra, rh, rc] = await Promise.all([
+    sb.from('prem_socios').select('*').eq('ativo',true).order('ordem'),
+    sb.from('prem_acerto_despesas').select('*').eq('competencia',comp).order('data',{ascending:true}).order('created_at'),
+    sb.from('prem_acertos').select('*').eq('competencia',comp).maybeSingle(),
+    sb.from('prem_acertos').select('competencia,resultado,partes').order('competencia',{ascending:false}).limit(24),
+    sb.from('prem_config').select('acerto_imposto_pct,contratada_cidade').single() ]);
+  if(vez!==S._acVez || S.tab!=='acerto') return;
+  const falha=[rs,rd,ra,rh,rc].find(r=>r.error);
+  if(falha){ $('#main').innerHTML=`<div class="card empty">Não consegui carregar o acerto: ${esc(falha.error.message)}</div>`; return; }
+  const socios=rs.data||[], despesas=rd.data||[], ac=ra.data, hist=rh.data||[], cidade=rc.data?.contratada_cidade;
+  const nomeSel=nomeMesP(sel), Nome=s=>s.replace(/^./,c=>c.toUpperCase());
+
+  // números do mês (ao vivo enquanto o acerto está aberto; do registro quando já fechado)
+  const concl=S.ordens.filter(o=>o.status==='concluida' && o.concluida_em && chaveMes(o.concluida_em)===sel);
+  const receita = ac ? Number(ac.receita) : r2(concl.reduce((a,o)=>a+Number(o.valor_taxa||0),0));
+  const comissoes = ac ? Number(ac.comissoes_ind) : r2((S.comis||[]).filter(c=>c.status!=='cancelada' && String(c.competencia||'').slice(0,7)===sel).reduce((a,c)=>a+Number(c.valor||0),0));
+  const totDesp = ac ? Number(ac.despesas) : r2(despesas.reduce((a,d)=>a+Number(d.valor),0));
+  const qtd = ac ? ac.qtd_ordens : concl.length;
+  S.acertoPct=S.acertoPct||{};
+  const pct0 = ac ? Number(ac.imposto_pct) : (S.acertoPct[sel] ?? Number(rc.data?.acerto_imposto_pct ?? 6));
+  const fmtPct=v=>String(v).replace('.',',');
+
+  const linhaDesp=d=>`<tr><td>${d.data?dIso(d.data):'—'}</td><td>${esc(d.descricao)}${d.categoria?`<div class="small muted">${esc(d.categoria)}</div>`:''}</td><td class="num">${brl(d.valor)}</td>
+    <td class="num">${ac?'':`<button class="btn sm danger" data-del="${d.id}" title="Excluir despesa">Excluir</button>`}</td></tr>`;
+  const tabDesp = despesas.length ? `<table class="tbl"><thead><tr><th>Data</th><th>Despesa</th><th class="num">Valor</th><th></th></tr></thead><tbody>${despesas.map(linhaDesp).join('')}</tbody>
+    <tfoot><tr><td></td><td><b>Total</b></td><td class="num"><b>${brl(totDesp)}</b></td><td></td></tr></tfoot></table>` : `<div class="hb-vazio">Nenhuma despesa lançada em ${nomeSel}.</div>`;
+  const histHtml = hist.length ? `<table class="tbl"><thead><tr><th>Mês</th><th class="num">Resultado</th>${socios.map(s=>`<th class="num">${esc(s.nome)}</th>`).join('')}<th>PIX</th></tr></thead><tbody>
+    ${hist.map(h=>{ const ps=h.partes||[], pagos=ps.filter(p=>p.pago_em||!(Number(p.valor)>0)).length;
+      return `<tr class="click" data-mes="${h.competencia.slice(0,7)}"><td>${Nome(nomeMesP(h.competencia.slice(0,7)))}</td><td class="num">${brl(h.resultado)}</td>
+        ${socios.map(s=>{ const p=ps.find(x=>x.socio_id===s.id); return `<td class="num">${p?brl(p.valor):'—'}</td>`; }).join('')}
+        <td>${pagos===ps.length?'<span class="pill st-concluida">Pagos</span>':`<span class="pill st-enviada">${ps.length-pagos} pendente(s)</span>`}</td></tr>`; }).join('')}</tbody></table>`
+    : '<div class="hb-vazio">Nenhum acerto fechado ainda.</div>';
+
+  $('#main').innerHTML = `
+    <div class="toolbar"><h1 style="margin:0">Acerto entre sócios</h1><div class="spacer"></div>
+      <div class="pfiltros">
+        <div class="mesnav"><button class="btn sm" id="acAnt" title="Mês anterior" ${sel===meses[meses.length-1]?'disabled':''}>‹</button>
+          <select id="acMes" aria-label="Mês">${meses.map(k=>`<option value="${k}">${Nome(nomeMesP(k))}${k===hoje?' (em curso)':''}</option>`).join('')}</select>
+          <button class="btn sm" id="acProx" title="Próximo mês" ${sel===hoje?'disabled':''}>›</button></div>
+        <button class="btn sm" id="acSocios">Sócios e chaves PIX</button>
+      </div></div>
+    ${sel===hoje && !ac ? `<div class="card" style="margin-bottom:16px;background:var(--warn-bg);border-color:#E8D2A8">O mês de ${nomeSel} ainda está em curso: os números podem mudar até o fim do mês.</div>`:''}
+    <div class="ac-grid">
+      <div class="card">
+        <h2>${ac?'Acerto fechado':'Cálculo'} · ${nomeSel}</h2>
+        <table class="ac-calc">
+          <tr><td>Receita da Mayway<div class="small muted">taxas de ${qtd} ordem(ns) concluída(s) no mês</div></td><td class="num">${brl(receita)}</td></tr>
+          <tr><td>(−) Comissões de indicadores</td><td class="num">− ${brl(comissoes)}</td></tr>
+          <tr><td>(−) Imposto ${ac?`de ${fmtPct(pct0)}%`:`<span class="ac-pct"><input id="acPct" inputmode="decimal" value="${fmtPct(pct0)}" aria-label="Percentual do imposto"> %</span>`}<div class="small muted">sobre a receita</div></td><td class="num" id="acImp"></td></tr>
+          <tr><td>(−) Despesas do mês</td><td class="num">− ${brl(totDesp)}</td></tr>
+          <tr class="tot"><td>Resultado a dividir</td><td class="num" id="acRes"></td></tr>
+        </table>
+        <div class="ac-partes" id="acPartes"></div>
+        ${ac ? `<div class="small muted" style="margin-top:12px">Fechado em ${dth(ac.fechado_em)}${ac.fechado_por_email?' por '+esc(ac.fechado_por_email):''}.</div>`
+             : `<button class="btn pri" id="acOk" style="margin-top:14px;width:100%;justify-content:center">OK, fechar acerto e gerar os PIX</button>
+                <div class="small muted" style="margin-top:8px">Ao fechar, o mês fica travado com estes valores e aparecem os PIX de cada sócio.</div>`}
+      </div>
+      <div class="card"><h2>Despesas do mês <small class="muted" style="font-weight:400">${despesas.length} lançada(s)</small></h2>
+        ${tabDesp}
+        ${ac ? '' : `<form id="dpForm" class="ac-desp-form">
+          <div class="f" style="grid-column:1/-1"><label>Descrição</label><input id="dpDesc" required placeholder="Ex.: hospedagem do site, assinatura de IA"></div>
+          <div class="f"><label>Categoria</label><select id="dpCat">${DESP_CATS.map(c=>`<option>${c}</option>`).join('')}</select></div>
+          <div class="f"><label>Valor (R$)</label><input id="dpVal" required inputmode="decimal" placeholder="0,00"></div>
+          <div class="f"><label>Data</label><input id="dpData" type="date" value="${sel===hoje?hojeIso():sel+'-01'}"></div>
+          <div class="f" style="align-self:end"><button class="btn" id="dpBtn" style="width:100%;justify-content:center">+ Lançar despesa</button></div>
+        </form>`}
+      </div>
+    </div>
+    ${ac ? `<h2 style="margin:4px 0 12px;font-size:17px">PIX para cada sócio</h2><div class="ac-pix" id="acPix"></div>
+      <div style="margin:4px 0 20px">${(ac.partes||[]).some(p=>p.pago_em)?'':'<button class="btn sm danger" id="acReabrir">Reabrir acerto</button> <span class="small muted">para corrigir despesas ou imposto (só enquanto nenhum PIX foi marcado como pago)</span>'}</div>`:''}
+    <div class="card"><h2>Acertos fechados</h2>${histHtml}</div>`;
+
+  // cálculo (ao vivo quando aberto)
+  const desenharCalc=()=>{
+    const pct = ac ? pct0 : parseValor($('#acPct').value);
+    const k = calcAcerto(receita, comissoes, pct, totDesp, socios.length);
+    $('#acImp').textContent='− '+brl(ac?ac.imposto:k.imposto);
+    $('#acRes').textContent=brl(ac?ac.resultado:k.resultado);
+    const partes = ac ? (ac.partes||[]).map(p=>({nome:p.nome, v:Number(p.valor)})) : socios.map((s,i)=>({nome:s.nome, v:k.partes[i]}));
+    $('#acPartes').innerHTML = partes.length ? partes.map(p=>`<div class="ac-parte"><span>${esc(p.nome)}</span><b>${brl(p.v)}</b></div>`).join('')
+      : '<div class="small muted">Cadastre os sócios em “Sócios e chaves PIX”.</div>';
+    return {pct, ...k};
+  };
+  desenharCalc();
+
+  // navegação
+  const irMes=k=>{ S.acertoMes=k; vAcerto(); };
+  $('#acMes').value=sel; $('#acMes').onchange=e=>irMes(e.target.value);
+  $('#acAnt').onclick=()=>irMes(somaMes(sel,-1)); $('#acProx').onclick=()=>irMes(somaMes(sel,1));
+  document.querySelectorAll('tr.click[data-mes]').forEach(tr=>tr.onclick=()=>irMes(tr.dataset.mes));
+  $('#acSocios').onclick=()=>editarSocios(socios);
+
+  if(!ac){
+    $('#acPct').oninput=()=>{ S.acertoPct[sel]=$('#acPct').value; desenharCalc(); };
+    $('#acPct').onchange=()=>{ S.acertoPct[sel]=parseValor($('#acPct').value); };
+    $('#dpForm').onsubmit=e=>{ e.preventDefault(); busy($('#dpBtn'),async()=>{
+      const valor=r2(parseValor($('#dpVal').value)); if(!(valor>0)) throw new Error('Informe o valor da despesa.');
+      const {error}=await sb.from('prem_acerto_despesas').insert({competencia:comp, descricao:$('#dpDesc').value.trim(), categoria:$('#dpCat').value, valor, data:$('#dpData').value||null});
+      if(error) throw error; toast('Despesa lançada.'); vAcerto(); }); };
+    document.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>busy(b,async()=>{
+      const {error}=await sb.from('prem_acerto_despesas').delete().eq('id',b.dataset.del); if(error) throw error; toast('Despesa excluída.'); vAcerto(); }));
+    $('#acOk').onclick=()=>{
+      const k=desenharCalc();
+      if(!socios.length) return toast('Cadastre os sócios antes de fechar.',true);
+      if(!(k.pct>=0 && k.pct<100)) return toast('Percentual de imposto inválido.',true);
+      const semChave=socios.filter(s=>!s.pix_chave).map(s=>s.nome);
+      abrirModal(`<h1>Fechar o acerto de ${nomeSel}?</h1>
+        <table class="ac-calc" style="margin-bottom:14px">
+          <tr><td>Receita</td><td class="num">${brl(receita)}</td></tr>
+          <tr><td>(−) Comissões de indicadores</td><td class="num">− ${brl(comissoes)}</td></tr>
+          <tr><td>(−) Imposto de ${fmtPct(k.pct)}%</td><td class="num">− ${brl(k.imposto)}</td></tr>
+          <tr><td>(−) Despesas</td><td class="num">− ${brl(totDesp)}</td></tr>
+          <tr class="tot"><td>Resultado</td><td class="num">${brl(k.resultado)}</td></tr>
+          ${socios.map((s,i)=>`<tr><td>${esc(s.nome)}</td><td class="num"><b>${brl(k.partes[i])}</b></td></tr>`).join('')}
+        </table>
+        ${k.resultado<0?'<div class="card" style="background:var(--bad-bg);border-color:#E9C3C8;margin-bottom:12px">O resultado está negativo: não haverá PIX a fazer neste mês.</div>':''}
+        ${semChave.length?`<div class="card" style="background:var(--warn-bg);border-color:#E8D2A8;margin-bottom:12px">Sem chave PIX cadastrada: <b>${esc(semChave.join(', '))}</b>. Dá para fechar e cadastrar depois em “Sócios e chaves PIX”.</div>`:''}
+        <p class="muted">Depois de fechado, o mês fica travado com estes valores.</p>
+        <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" onclick="fecharModal()">Voltar</button><button class="btn pri" id="acConf">OK, fechar acerto</button></div>`);
+      $('#acConf').onclick=()=>busy($('#acConf'),async()=>{
+        const partes=socios.map((s,i)=>({socio_id:s.id, nome:s.nome, pix_tipo:s.pix_tipo||null, pix_chave:s.pix_chave||null, valor:k.partes[i], pago_em:null, pago_por:null}));
+        const {error}=await sb.from('prem_acertos').insert({competencia:comp, imposto_pct:k.pct, receita, comissoes_ind:comissoes, imposto:k.imposto, despesas:totDesp, resultado:k.resultado, qtd_ordens:qtd, partes, fechado_por_email:S.user?.email||null});
+        if(error) throw new Error(error.code==='23505'?'Este mês já foi fechado (talvez pelo outro sócio). Atualize a tela.':error.message);
+        await sb.from('prem_config').update({acerto_imposto_pct:k.pct}).eq('id',true);
+        delete S.acertoPct[sel]; fecharModal(); toast('Acerto fechado. Os PIX estão logo abaixo.'); vAcerto(); });
+    };
+  } else {
+    // PIX de cada sócio
+    const box=$('#acPix');
+    box.innerHTML=(ac.partes||[]).map((p,i)=>{ const s=socios.find(x=>x.id===p.socio_id)||{}; const chave=p.pix_chave||s.pix_chave, v=Number(p.valor);
+      return `<div class="card ac-socio"><div class="ac-socio-top"><div><div class="muted small">${esc(p.nome)}</div><div class="ac-val">${brl(v)}</div></div>
+        ${p.pago_em?`<span class="pill st-concluida">Pago</span>`:v>0?`<span class="pill st-enviada">A pagar</span>`:''}</div>
+        ${!(v>0) ? '<div class="small muted">Nada a pagar neste mês.</div>'
+          : !chave ? `<div class="small" style="color:var(--warn)">Sem chave PIX cadastrada. Use “Sócios e chaves PIX” no topo.</div>`
+          : `<div class="pixbox"><div class="pixqr" id="acQr${i}"></div><div style="flex:1;min-width:160px">
+              <div class="small muted">Chave ${esc(PIX_TIPOS[p.pix_tipo||s.pix_tipo]||'PIX')}</div><div style="word-break:break-all;margin-bottom:10px"><b>${esc(chave)}</b></div>
+              <button class="btn sm" data-cola="${i}">Copiar PIX copia e cola</button></div></div>`}
+        ${v>0 ? (p.pago_em ? `<div class="small muted">Marcado como pago em ${dth(p.pago_em)}${p.pago_por?' por '+esc(p.pago_por):''} · <a href="#" data-desf="${i}">desfazer</a></div>`
+                           : `<button class="btn pri sm" data-pago="${i}">Marcar como pago</button>`) : ''}</div>`; }).join('');
+    const payload=i=>{ const p=ac.partes[i], s=socios.find(x=>x.id===p.socio_id)||{};
+      return pixPayload({chave:p.pix_chave||s.pix_chave, nome:p.nome, cidade, valor:Number(p.valor), txid:'ACERTO'+sel.replace('-','')}); };
+    (ac.partes||[]).forEach((p,i)=>{ const el=$('#acQr'+i); if(el) desenharQr(el, payload(i)); });
+    box.querySelectorAll('[data-cola]').forEach(b=>b.onclick=()=>copiar(payload(+b.dataset.cola),'PIX copia e cola copiado. Cole no app do banco.'));
+    const marcar=(i,pago)=>async()=>{
+      const partes=ac.partes.map((p,j)=>j===i?{...p, pago_em:pago?new Date().toISOString():null, pago_por:pago?(S.user?.email||null):null}:p);
+      const {error}=await sb.from('prem_acertos').update({partes}).eq('competencia',comp); if(error) throw error;
+      toast(pago?'PIX marcado como pago.':'Pagamento desfeito.'); vAcerto(); };
+    box.querySelectorAll('[data-pago]').forEach(b=>b.onclick=()=>busy(b, marcar(+b.dataset.pago,true)));
+    box.querySelectorAll('[data-desf]').forEach(a=>a.onclick=e=>{ e.preventDefault(); marcar(+a.dataset.desf,false)().catch(er=>toast(er.message,true)); });
+    const rb=$('#acReabrir'); if(rb) rb.onclick=()=>{
+      abrirModal(`<h1>Reabrir o acerto de ${nomeSel}?</h1><p>O fechamento é desfeito e os números voltam a ser calculados com as ordens, comissões e despesas atuais do mês. As despesas lançadas continuam lá.</p>
+        <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" onclick="fecharModal()">Voltar</button><button class="btn danger" id="acReabConf">Reabrir</button></div>`);
+      $('#acReabConf').onclick=()=>busy($('#acReabConf'),async()=>{
+        const {data:atual}=await sb.from('prem_acertos').select('partes').eq('competencia',comp).maybeSingle();
+        if((atual?.partes||[]).some(p=>p.pago_em)) throw new Error('Algum PIX já foi marcado como pago: desfaça o pagamento antes de reabrir.');
+        const {error}=await sb.from('prem_acertos').delete().eq('competencia',comp); if(error) throw error;
+        fecharModal(); toast('Acerto reaberto.'); vAcerto(); });
+    };
+  }
+}
+function editarSocios(socios){
+  abrirModal(`<h1>Sócios e chaves PIX</h1>
+    <p class="muted" style="margin-top:-6px">O resultado de cada mês é dividido em partes iguais entre os sócios abaixo.</p>
+    <form id="soForm">${socios.map(s=>`<div class="card" style="margin-bottom:12px;padding:14px" data-socio="${s.id}">
+      <div class="f"><label>Nome</label><input data-k="nome" required value="${esc(s.nome)}"></div>
+      <div class="row"><div class="f" style="margin-bottom:0"><label>Tipo de chave</label><select data-k="pix_tipo">${Object.entries(PIX_TIPOS).map(([k,v])=>`<option value="${k}" ${k===(s.pix_tipo||'cpf')?'selected':''}>${v}</option>`).join('')}</select></div>
+      <div class="f" style="margin-bottom:0"><label>Chave PIX</label><input data-k="pix_chave" value="${esc(s.pix_chave||'')}"></div></div></div>`).join('')}
+      <button class="btn pri" id="soBtn">Salvar</button></form>`);
+  $('#soForm').onsubmit=e=>{ e.preventDefault(); busy($('#soBtn'),async()=>{
+    for(const el of document.querySelectorAll('[data-socio]')){
+      const g=k=>el.querySelector(`[data-k="${k}"]`).value.trim();
+      const {error}=await sb.from('prem_socios').update({nome:g('nome'), pix_tipo:g('pix_tipo'), pix_chave:g('pix_chave')||null}).eq('id',el.dataset.socio);
+      if(error) throw error; }
+    fecharModal(); toast('Sócios salvos.'); vAcerto(); }); };
 }
 
 // ================= ADMIN: FATURAMENTO =================
