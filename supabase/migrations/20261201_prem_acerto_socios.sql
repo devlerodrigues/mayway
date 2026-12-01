@@ -62,3 +62,7 @@ create policy prem_acertos_admin on public.prem_acertos for all to authenticated
   using ((select prem_is_admin())) with check ((select prem_is_admin()));
 
 insert into public.prem_socios(nome, ordem) values ('Leandro', 1), ('Mayara', 2);
+
+-- este projeto não concede acesso automático a tabelas novas: libera para usuários logados (o RLS restringe a admin)
+grant select, insert, update, delete on public.prem_socios, public.prem_acerto_despesas, public.prem_acertos to authenticated, service_role;
+revoke all on public.prem_socios, public.prem_acerto_despesas, public.prem_acertos from anon;
