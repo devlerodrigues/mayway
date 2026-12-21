@@ -944,6 +944,11 @@ async function detalhe(id){
   if(admin && o.status==='pago_cliente') acao = `<div class="action"><h2>Pagar os favorecidos</h2>
       <p class="muted" style="margin-top:0">Use a descrição abaixo em cada PIX/TED. Ela deixa registrado que o pagamento é feito <b>por conta e ordem</b> do cliente.</p>
       <div class="f"><label>Descrição do pagamento</label><div style="display:flex;gap:8px"><input id="pDesc" value="${esc(descRep)}" readonly><button type="button" class="btn sm" id="pDescCp">Copiar</button></div></div>
+      <div style="border:1px solid var(--line,#ddd);border-radius:10px;padding:12px;margin:4px 0 14px">
+        <b>Pagar todos de uma vez no C6</b>
+        <p class="small muted" style="margin:4px 0 10px">Baixe a planilha no modelo do C6 ("Pagar salários via PIX") já preenchida com os ${its.length} favorecido(s), a descrição acima e a data escolhida. No app do C6, importe o arquivo e aprove o lote. Depois anexe os comprovantes e registre abaixo.</p>
+        <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap"><div class="f" style="margin:0"><label>Data do pagamento</label><input type="date" id="c6Data" value="${hojeIso()}"></div>
+          <button type="button" class="btn pri" id="c6Btn">⬇ Baixar planilha do C6</button></div></div>
       <div class="tblwrap"><table class="tbl"><thead><tr><th>Favorecido</th><th>Dados</th><th class="num">Valor</th><th>Pago em</th><th>ID / E2E (opcional)</th></tr></thead><tbody>
       ${its.map(i=>`<tr data-item="${i.id}"><td><b>${esc(i.nome)}</b><div class="small muted">CPF ${esc(fmtDoc(i.cpf))}</div>
           <label class="btn sm pCompBtn" style="margin-top:6px;cursor:pointer">📎 Anexar comprovante<input class="pComp" type="file" accept=".pdf,image/*" hidden></label>
@@ -1049,6 +1054,7 @@ async function detalhe(id){
   $('#tvLiberar') && ($('#tvLiberar').onclick=()=>busy($('#tvLiberar'),async()=>{ const {error}=await sb.rpc('prem_ordem_liberar',{p_ordem:o.id}); if(error) throw error; toast('Ordem liberada para os outros administradores.'); detalhe(o.id); recarregarLista(); }));
   if(admin && o.status==='pago_cliente' && minha){
     $('#pDescCp').onclick=()=>copiar($('#pDesc').value,'Descrição copiada. Cole no campo "mensagem/descrição" do PIX.');
+    $('#c6Btn').onclick=()=>busy($('#c6Btn'),()=>planilhaC6(o, its, $('#pDesc').value, $('#c6Data').value));
     document.querySelectorAll('tr[data-item] .pComp').forEach(inp=>inp.onchange=()=>{ const tr=inp.closest('tr'), f=inp.files[0];
       tr.querySelector('.pCompNome').textContent = f ? '✓ '+f.name : ''; tr.querySelector('.pCompBtn').firstChild.textContent = f ? '📎 Trocar comprovante' : '📎 Anexar comprovante'; });
     btn.onclick=()=>busy(btn,async()=>{
@@ -1086,6 +1092,25 @@ async function detalhe(id){
     const m=$('#cMot').value.trim(); if(!m) throw new Error('Informe o motivo do cancelamento.');
     const {error}=await sb.rpc('prem_cancelar',{p_ordem:o.id,p_motivo:m}); if(error) throw error;
     toast('Ordem cancelada.'); fecharModal(); recarregar(); });
+}
+
+// ===== planilha de pagamento em lote do C6 (vendor/c6-lote.js + modelo vendor/c6-pix-lote.xlsx) =====
+let _c6Lib=null;
+async function planilhaC6(o, its, desc, data){
+  if(!data) throw new Error('Escolha a data do pagamento.');
+  const hoje=hojeIso(), lim=new Date(Date.now()+365*86400000).toISOString().slice(0,10);
+  if(data<hoje || data>lim) throw new Error('O C6 aceita pagamentos de hoje até 1 ano à frente.');
+  await (_c6Lib = _c6Lib || new Promise((ok,nok)=>{ if(window.maywayC6) return ok(); const sc=document.createElement('script'); sc.src='vendor/c6-lote.js'; sc.onload=ok; sc.onerror=()=>{ _c6Lib=null; nok(new Error('Não consegui carregar o gerador da planilha.')); }; document.head.appendChild(sc); }));
+  const ids=[...new Set(its.map(i=>i.favorecido_id).filter(Boolean))];
+  let favs=[]; if(ids.length){ const {data:fv,error}=await sb.from('prem_favorecidos').select('*').in('id',ids); if(error) throw error; favs=fv||[]; }
+  const L=window.maywayC6.montarLinhas(its, favs, desc, data);
+  if(L.erros.length) throw new Error('Corrija antes de gerar a planilha: '+L.erros.join('; '));
+  const arqs=await window.maywayC6.gerar(L);
+  arqs.forEach((b,k)=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(b);
+    a.download=`C6-pagamentos-ordem-${o.numero}${arqs.length>1?'-parte'+(k+1):''}.xlsx`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),30000); });
+  document.querySelectorAll('tr[data-item] .pData').forEach(inp=>inp.value=data);
+  const tot=[...L.pix.map(l=>l[2]),...L.conta.map(l=>l[6])].reduce((s,v)=>s+v,0);
+  toast(`Planilha do C6 baixada: ${L.pix.length+L.conta.length} pagamento(s), total ${brl(tot)}${arqs.length>1?` em ${arqs.length} arquivos`:''}. Importe no app do C6.`);
 }
 
 // ===== apoio: empresa, texto "por conta e ordem", PIX, QR =====
