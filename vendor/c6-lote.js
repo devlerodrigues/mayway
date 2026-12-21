@@ -4,7 +4,7 @@
 // aba "PIX por agência e conta" (A nome, B CPF/CNPJ, C ISPB, D tipo de conta, E agência, F conta, G valor, H data, I descrição).
 // Sem bibliotecas: lê e grava o .xlsx (zip) com DecompressionStream e CRC32.
 (function (G) {
-  const MODELO = 'vendor/c6-pix-lote.xlsx';
+  const MODELO = 'vendor/c6-pix-lote.xlsx?v=2';
   const POR_ABA = 100; // o modelo aceita pagamentos da linha 3 à 102
 
   // Código do banco (COMPE) → ISPB. Lista do próprio modelo do C6 + bancos comuns.
@@ -152,5 +152,5 @@
     }
     return saida;
   }
-  G.maywayC6 = { montarLinhas, descricaoC6, gerar, ispbDe, chavePix, _zipLer: zipLer, _preencher: preencher };
+  G.maywayC6 = { versao: 2, montarLinhas, descricaoC6, gerar, ispbDe, chavePix, _zipLer: zipLer, _preencher: preencher };
 })(typeof window !== 'undefined' ? window : globalThis);
