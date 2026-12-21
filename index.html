@@ -958,8 +958,9 @@ async function detalhe(id){
         <td><input type="date" class="pData" value="${i.pago_em||hojeIso()}" style="min-width:140px"></td>
         <td><input class="pRef" value="${esc(i.pago_ref||'')}" placeholder="E2E…"></td></tr>`).join('')}
       </tbody></table></div>
-      <p class="small muted" style="margin:8px 0 0">Anexe o comprovante de cada favorecido na sua linha. Se preferir, anexe um único PDF com todos abaixo.</p>
-      <div class="f" style="margin-top:8px"><label>Ou um PDF com todos os comprovantes (opcional)</label><input id="aFile" type="file" accept=".pdf,image/*"></div>
+      <div class="f" style="margin-top:12px"><label>Comprovantes: selecione todos de uma vez</label><input id="pMulti" type="file" accept=".pdf,image/*" multiple>
+        <p class="small muted" style="margin:4px 0 0">O sistema lê cada PDF e descobre de quem é pelo nome, CPF, chave PIX e valor. Confira a lista e corrija o que precisar. Também dá para anexar na linha de cada favorecido.</p></div>
+      <div id="pMultiRes"></div>
       <button class="btn pri" id="aBtn">Registrar pagamentos</button></div>`;
   if(!admin && o.status==='pago_cliente') acao = `<div class="action"><p class="muted" style="margin:0">Pagamento recebido. Estamos pagando os favorecidos em seu nome; os comprovantes aparecem aqui assim que terminarmos.</p></div>`;
   // 4) admin emite a NFS-e com as deduções
@@ -1057,11 +1058,26 @@ async function detalhe(id){
     $('#c6Btn').onclick=()=>busy($('#c6Btn'),()=>planilhaC6(o, its, cliNome, $('#c6Data').value));
     document.querySelectorAll('tr[data-item] .pComp').forEach(inp=>inp.onchange=()=>{ const tr=inp.closest('tr'), f=inp.files[0];
       tr.querySelector('.pCompNome').textContent = f ? '✓ '+f.name : ''; tr.querySelector('.pCompBtn').firstChild.textContent = f ? '📎 Trocar comprovante' : '📎 Anexar comprovante'; });
+    const multi={arqs:[]}; // [{file, item:'id'|'geral'|'', e2e}]
+    const desenharMulti=()=>{ const box=$('#pMultiRes'); if(!multi.arqs.length){ box.innerHTML=''; return; }
+      const opts=sel=>`<option value="">— não usar —</option><option value="geral"${sel==='geral'?' selected':''}>PDF geral (vários favorecidos)</option>`+its.map(i=>`<option value="${i.id}"${sel===i.id?' selected':''}>${esc(i.nome)} · ${brl(i.valor)}</option>`).join('');
+      const usados=new Set(multi.arqs.map(a=>a.item).filter(x=>x&&x!=='geral')), sem=its.filter(i=>!usados.has(i.id));
+      box.innerHTML=`<div class="tblwrap" style="margin:8px 0"><table class="tbl"><thead><tr><th>Arquivo</th><th>É de</th></tr></thead><tbody>${multi.arqs.map((a,k)=>`<tr><td class="small" style="word-break:break-all">${a.item&&a.item!=='geral'?'✓':'⚠'} ${esc(a.file.name)}${a.e2e?`<div class="muted">E2E ${esc(a.e2e)}</div>`:''}</td><td><select data-multi="${k}">${opts(a.item)}</select></td></tr>`).join('')}</tbody></table></div>
+        <p class="small" style="margin:0 0 10px;color:${sem.length?'var(--bad)':'var(--economia)'}">${sem.length?`Sem comprovante: ${sem.map(i=>esc(i.nome)).join(', ')}`:'✓ Todos os favorecidos têm comprovante.'}</p>`;
+      box.querySelectorAll('[data-multi]').forEach(el=>el.onchange=()=>{ multi.arqs[+el.dataset.multi].item=el.value; aplicarE2E(); desenharMulti(); }); };
+    const aplicarE2E=()=>multi.arqs.forEach(a=>{ if(a.e2e && a.item && a.item!=='geral'){ const inp=document.querySelector(`tr[data-item="${a.item}"] .pRef`); if(inp && !inp.value) inp.value=a.e2e; } });
+    $('#pMulti').onchange=async()=>{ const fs=[...$('#pMulti').files]; if(!fs.length) return;
+      $('#pMultiRes').innerHTML='<p class="small muted">Lendo os comprovantes…</p>';
+      try{ multi.arqs=await casarComprovantes(fs, its); }catch(e){ console.error(e); multi.arqs=fs.map(file=>({file,item:'',e2e:''})); toast('Não consegui ler os PDFs automaticamente. Escolha de quem é cada arquivo na lista.',true); }
+      aplicarE2E(); desenharMulti(); };
     btn.onclick=()=>busy(btn,async()=>{
       const trs=[...document.querySelectorAll('tr[data-item]')];
-      const linhas=trs.map(tr=>({id:tr.dataset.item, pago_em:tr.querySelector('.pData').value||null, pago_ref:tr.querySelector('.pRef').value, arq:tr.querySelector('.pComp').files[0]||null, nome:tr.querySelector('b').textContent}));
+      const linhas=trs.map(tr=>({id:tr.dataset.item, pago_em:tr.querySelector('.pData').value||null, pago_ref:tr.querySelector('.pRef').value, arq:tr.querySelector('.pComp').files[0]||multi.arqs.find(a=>a.item===tr.dataset.item)?.file||null, nome:tr.querySelector('b').textContent}));
       if(linhas.some(l=>!l.pago_em)) throw new Error('Informe a data de pagamento de todos os favorecidos.');
-      const f=$('#aFile').files[0];
+      const ids=multi.arqs.map(a=>a.item).filter(x=>x&&x!=='geral'); const dup=ids.find((x,k)=>ids.indexOf(x)!==k);
+      if(dup) throw new Error(`Dois arquivos estão marcados para ${its.find(i=>i.id===dup)?.nome}. Corrija na lista de comprovantes.`);
+      const gerais=multi.arqs.filter(a=>a.item==='geral'); if(gerais.length>1) throw new Error('Marque no máximo um arquivo como "PDF geral".');
+      const f=gerais[0]?.file||null;
       const falta=linhas.filter(l=>!l.arq && !its.find(i=>i.id===l.id)?.comprovante);
       if(!f && falta.length) throw new Error(`Anexe o comprovante de ${falta.map(l=>l.nome).join(', ')} (ou um PDF com todos).`);
       for(const [ix,l] of linhas.entries()){ if(l.arq){ btn.textContent=`Enviando comprovante de ${l.nome}…`; l.comprovante=await upload(o.cliente_id,o.id,'pagamento-'+(ix+1),l.arq); } delete l.arq; delete l.nome; }
@@ -1092,6 +1108,43 @@ async function detalhe(id){
     const m=$('#cMot').value.trim(); if(!m) throw new Error('Informe o motivo do cancelamento.');
     const {error}=await sb.rpc('prem_cancelar',{p_ordem:o.id,p_motivo:m}); if(error) throw error;
     toast('Ordem cancelada.'); fecharModal(); recarregar(); });
+}
+
+// ===== comprovantes em lote: lê o texto dos PDFs (pdf.js) e descobre de qual favorecido é cada um =====
+let _pdfjs=null;
+async function textoPdf(file){
+  _pdfjs=_pdfjs||import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs').then(m=>{ m.GlobalWorkerOptions.workerSrc='https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs'; return m; });
+  const lib=await _pdfjs, doc=await lib.getDocument({data:new Uint8Array(await file.arrayBuffer())}).promise; let t='';
+  for(let p=1;p<=Math.min(doc.numPages,5);p++){ const c=await (await doc.getPage(p)).getTextContent(); t+=' '+c.items.map(x=>x.str).join(' '); }
+  return t;
+}
+const normTxt=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ');
+function pontoComprovante(txt, it){
+  const t=normTxt(txt), dg=t.replace(/\D/g,''); let p=0;
+  const tokens=normTxt(it.nome).split(/[^a-z0-9]+/).filter(w=>w.length>=3 && !['dos','das','de','da','do'].includes(w));
+  if(tokens.length){ const ok=tokens.filter(w=>new RegExp('(^|[^a-z])'+w+'([^a-z]|$)').test(t)).length/tokens.length; if(ok===1) p+=6; else if(ok>=0.5) p+=4*ok; }
+  const cpf=soDig(it.cpf); if(cpf.length===11){ if(dg.includes(cpf)) p+=8; else if(new RegExp(cpf.slice(3,6)+'\\.?'+cpf.slice(6,9)).test(t)) p+=4; }
+  const m=String(it.dados_pagamento||'').match(/^PIX\s*\(([^)]*)\)\s*:\s*([\s\S]+)$/);
+  if(m){ const tipo=m[1].toLowerCase(), ch=m[2].trim();
+    if(tipo==='email' && t.includes(normTxt(ch))) p+=8;
+    else if(tipo==='aleatoria' && ch.length<=40 && t.includes(normTxt(ch))) p+=8;
+    else if(tipo==='telefone'){ const d=soDig(ch); if(d.length>=8 && dg.includes(d.slice(-8))) p+=4; } }
+  const v=Number(it.valor).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  if(t.includes(v)||t.includes(v.replace(/\./g,''))) p+=3;
+  return p;
+}
+async function casarComprovantes(files, its){
+  const arqs=[]; for(const file of files){ let txt=file.name.replace(/[_\-.]+/g,' ');
+    if(/pdf$/i.test(file.type)||/\.pdf$/i.test(file.name)){ try{ txt+=' '+await textoPdf(file); }catch(e){ console.warn('pdf',file.name,e); } }
+    const e2e=(txt.match(/\bE\d{20}[A-Za-z0-9]{11}\b/)||[])[0]||'';
+    arqs.push({file, txt, e2e, item:''}); }
+  const pares=[]; arqs.forEach((a,k)=>its.forEach(it=>pares.push({k, id:it.id, p:pontoComprovante(a.txt,it)})));
+  pares.sort((x,y)=>y.p-x.p); const usadoA=new Set(), usadoI=new Set();
+  for(const pr of pares){ if(pr.p<5 || usadoA.has(pr.k) || usadoI.has(pr.id)) continue;
+    const empate=pares.some(o=>o.k===pr.k && o.id!==pr.id && o.p===pr.p && !usadoI.has(o.id)); if(empate) continue; // não chuta quando dois servem igual
+    arqs[pr.k].item=pr.id; usadoA.add(pr.k); usadoI.add(pr.id); }
+  if(arqs.length===1 && !arqs[0].item && its.length>1) arqs[0].item='geral';
+  return arqs.map(({file,e2e,item})=>({file,e2e,item}));
 }
 
 // ===== planilha de pagamento em lote do C6 (vendor/c6-lote.js + modelo vendor/c6-pix-lote.xlsx) =====
