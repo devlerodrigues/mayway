@@ -38,6 +38,12 @@
   }
   // O banco só aceita caracteres especiais no campo da chave: nome e descrição ficam só com letras, números e espaços.
   const limpo = (s, max) => String(s || '').replace(/[^\p{L}\p{N} ]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max || 140);
+  // Descrição: o validador do C6 aceita só letras sem acento, números e espaços, até 40 caracteres (testado em 21/12/2026).
+  const DESC_MAX = 40;
+  const descLimpa = s => semAcento(s).replace(/[^A-Za-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  function cortaPalavra(s, max) { if (s.length <= max) return s; const c = s.slice(0, max + 1); const i = c.lastIndexOf(' '); return (i > max * 0.6 ? c.slice(0, i) : s.slice(0, max)).trim(); }
+  // "Ord 33 conta e ordem PATRIA COZINHA DO" — ordem + "conta e ordem" + o máximo do nome do cliente que couber.
+  function descricaoC6(numero, cliente) { return cortaPalavra(descLimpa(`Ord ${numero} conta e ordem ${cliente || ''}`), DESC_MAX); }
 
   function chavePix(tipo, chave) {
     tipo = String(tipo || '').toLowerCase(); chave = String(chave || '').trim();
@@ -55,7 +61,7 @@
   // itens: prem_ordem_itens da ordem; favs: prem_favorecidos (para os dados de conta); desc: texto do repasse; data: 'aaaa-mm-dd'
   function montarLinhas(itens, favs, desc, data) {
     const dt = data.split('-').reverse().join('/');
-    const d = limpo(desc, 140), pix = [], conta = [], erros = [];
+    const d = cortaPalavra(descLimpa(desc), DESC_MAX), pix = [], conta = [], erros = [];
     for (const i of itens) {
       const f = (favs || []).find(x => x.id === i.favorecido_id) || {};
       const nome = limpo(i.nome || f.nome, 100), valor = Math.round(Number(i.valor) * 100) / 100;
@@ -146,5 +152,5 @@
     }
     return saida;
   }
-  G.maywayC6 = { montarLinhas, gerar, ispbDe, chavePix, _zipLer: zipLer, _preencher: preencher };
+  G.maywayC6 = { montarLinhas, descricaoC6, gerar, ispbDe, chavePix, _zipLer: zipLer, _preencher: preencher };
 })(typeof window !== 'undefined' ? window : globalThis);
