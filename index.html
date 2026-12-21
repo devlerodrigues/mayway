@@ -1062,9 +1062,9 @@ async function detalhe(id){
     const desenharMulti=()=>{ const box=$('#pMultiRes'); if(!multi.arqs.length){ box.innerHTML=''; return; }
       const opts=sel=>`<option value="">— não usar —</option><option value="geral"${sel==='geral'?' selected':''}>PDF geral (vários favorecidos)</option>`+its.map(i=>`<option value="${i.id}"${sel===i.id?' selected':''}>${esc(i.nome)} · ${brl(i.valor)}</option>`).join('');
       const usados=new Set(multi.arqs.map(a=>a.item).filter(x=>x&&x!=='geral')), sem=its.filter(i=>!usados.has(i.id));
-      box.innerHTML=`<div class="tblwrap" style="margin:8px 0"><table class="tbl"><thead><tr><th>Arquivo</th><th>É de</th></tr></thead><tbody>${multi.arqs.map((a,k)=>`<tr><td class="small" style="word-break:break-all">${a.item&&a.item!=='geral'?'✓':'⚠'} ${esc(a.file.name)}${a.e2e?`<div class="muted">E2E ${esc(a.e2e)}</div>`:''}</td><td><select data-multi="${k}">${opts(a.item)}</select></td></tr>`).join('')}</tbody></table></div>
+      box.innerHTML=`<div class="tblwrap" style="margin:8px 0"><table class="tbl"><thead><tr><th>Arquivo</th><th>É de</th></tr></thead><tbody>${multi.arqs.map((a,k)=>`<tr><td class="small" style="word-break:break-all">${a.item&&a.item!=='geral'&&!a.exclusao?'✓':'⚠'} ${esc(a.file.name)}${a.exclusao?' <span class="muted">(o único que sobrou, confira)</span>':''}${a.e2e?`<div class="muted">E2E ${esc(a.e2e)}</div>`:''}</td><td><select data-multi="${k}">${opts(a.item)}</select></td></tr>`).join('')}</tbody></table></div>
         <p class="small" style="margin:0 0 10px;color:${sem.length?'var(--bad)':'var(--economia)'}">${sem.length?`Sem comprovante: ${sem.map(i=>esc(i.nome)).join(', ')}`:'✓ Todos os favorecidos têm comprovante.'}</p>`;
-      box.querySelectorAll('[data-multi]').forEach(el=>el.onchange=()=>{ multi.arqs[+el.dataset.multi].item=el.value; aplicarE2E(); desenharMulti(); }); };
+      box.querySelectorAll('[data-multi]').forEach(el=>el.onchange=()=>{ multi.arqs[+el.dataset.multi].item=el.value; multi.arqs[+el.dataset.multi].exclusao=false; aplicarE2E(); desenharMulti(); }); };
     const aplicarE2E=()=>multi.arqs.forEach(a=>{ if(a.e2e && a.item && a.item!=='geral'){ const inp=document.querySelector(`tr[data-item="${a.item}"] .pRef`); if(inp && !inp.value) inp.value=a.e2e; } });
     $('#pMulti').onchange=async()=>{ const fs=[...$('#pMulti').files]; if(!fs.length) return;
       $('#pMultiRes').innerHTML='<p class="small muted">Lendo os comprovantes…</p>';
@@ -1121,14 +1121,24 @@ async function textoPdf(file){
 const normTxt=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ');
 function pontoComprovante(txt, it){
   const t=normTxt(txt), dg=t.replace(/\D/g,''); let p=0;
-  const tokens=normTxt(it.nome).split(/[^a-z0-9]+/).filter(w=>w.length>=3 && !['dos','das','de','da','do'].includes(w));
-  if(tokens.length){ const ok=tokens.filter(w=>new RegExp('(^|[^a-z])'+w+'([^a-z]|$)').test(t)).length/tokens.length; if(ok===1) p+=6; else if(ok>=0.5) p+=4*ok; }
+  const al=t.replace(/[^a-z0-9]/g,''); // texto sem espaços/hífens (o PDF às vezes quebra a chave)
+  const pNome=nome=>{ const tokens=normTxt(nome).split(/[^a-z0-9]+/).filter(w=>w.length>=2 && !['dos','das','de','da','do','e'].includes(w)); if(!tokens.length) return 0;
+    // conta a palavra inteira ou a inicial abreviada ("GABRIEL M DOS SANTOS" bate com "Gabriel Maia dos Santos")
+    const ok=tokens.filter(w=>new RegExp('(^|[^a-z])'+w+'([^a-z]|$)').test(t) || (w.length>=3 && new RegExp('(^|[^a-z])'+w[0]+'\\.?([^a-z]|$)').test(t) && tokens.length>2)).length/tokens.length;
+    return ok===1?6:ok>=0.5?4*ok:0; };
+  let pn=pNome(it.nome);
   const cpf=soDig(it.cpf); if(cpf.length===11){ if(dg.includes(cpf)) p+=8; else if(new RegExp(cpf.slice(3,6)+'\\.?'+cpf.slice(6,9)).test(t)) p+=4; }
   const m=String(it.dados_pagamento||'').match(/^PIX\s*\(([^)]*)\)\s*:\s*([\s\S]+)$/);
   if(m){ const tipo=m[1].toLowerCase(), ch=m[2].trim();
     if(tipo==='email' && t.includes(normTxt(ch))) p+=8;
-    else if(tipo==='aleatoria' && ch.length<=40 && t.includes(normTxt(ch))) p+=8;
+    else if(tipo==='aleatoria'){
+      // chave simples (uuid) ou "copia e cola": tira de dentro do código a chave e o nome do recebedor
+      const uuid=(ch.match(/[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}/i)||[])[0];
+      const u=uuid?uuid.toLowerCase().replace(/-/g,''):(ch.length<=40?normTxt(ch).replace(/[^a-z0-9]/g,''):'');
+      if(u && al.includes(u)) p+=8; else if(u.length===32 && (al.includes(u.slice(0,8))||al.includes(u.slice(-12)))) p+=5;
+      if(ch.length>40){ let pos=ch.search(/5802BR/i); if(pos>=0){ pos+=6; if(ch.slice(pos,pos+2)==='59'){ const n=+ch.slice(pos+2,pos+4); pn=Math.max(pn,pNome(ch.slice(pos+4,pos+4+n))); } } } }
     else if(tipo==='telefone'){ const d=soDig(ch); if(d.length>=8 && dg.includes(d.slice(-8))) p+=4; } }
+  p+=pn;
   const v=Number(it.valor).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
   if(t.includes(v)||t.includes(v.replace(/\./g,''))) p+=3;
   return p;
@@ -1143,8 +1153,11 @@ async function casarComprovantes(files, its){
   for(const pr of pares){ if(pr.p<5 || usadoA.has(pr.k) || usadoI.has(pr.id)) continue;
     const empate=pares.some(o=>o.k===pr.k && o.id!==pr.id && o.p===pr.p && !usadoI.has(o.id)); if(empate) continue; // não chuta quando dois servem igual
     arqs[pr.k].item=pr.id; usadoA.add(pr.k); usadoI.add(pr.id); }
+  // sobrou um arquivo e um favorecido: liga os dois, marcado para conferir
+  const sobraA=arqs.filter(a=>!a.item), sobraI=its.filter(i=>!usadoI.has(i.id));
+  if(arqs.length>1 && sobraA.length===1 && sobraI.length===1){ sobraA[0].item=sobraI[0].id; sobraA[0].exclusao=true; }
   if(arqs.length===1 && !arqs[0].item && its.length>1) arqs[0].item='geral';
-  return arqs.map(({file,e2e,item})=>({file,e2e,item}));
+  return arqs.map(({file,e2e,item,exclusao})=>({file,e2e,item,exclusao:!!exclusao}));
 }
 
 // ===== planilha de pagamento em lote do C6 (vendor/c6-lote.js + modelo vendor/c6-pix-lote.xlsx) =====
