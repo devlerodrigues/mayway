@@ -359,6 +359,9 @@ const ST = {
 };
 const S = { user:null, papel:null, clienteId:null, cliente:null, clientes:[], ordens:[], favs:[], custoTed:9, favCli:'', tab:null, filtro:{status:'acao', cliente:'', q:''} };
 const PIX_TIPOS = {cpf:'CPF',cnpj:'CNPJ',email:'E-mail',telefone:'Telefone',aleatoria:'Chave aleatória'};
+// Favorecidos: sem chave aleatória (o C6 não paga em lote com ela; dez/2026)
+const FAV_PIX_TIPOS = {cpf:'CPF',cnpj:'CNPJ',email:'E-mail',telefone:'Telefone'};
+const favChaveRuim = f => f && f.forma_pagamento==='pix' && (f.pix_tipo==='aleatoria' || /br\.gov\.bcb\.pix/i.test(f.pix_chave||''));
 const soDig = s => String(s||'').replace(/\D/g,'');
 const fmtDoc = s => { s=soDig(s); return s.length===11 ? s.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/,'$1.$2.$3-$4') : s.length===14 ? s.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/,'$1.$2.$3/$4-$5') : s; };
 function cpfValido(c){ c=soDig(c); if(c.length!==11||/^(\d)\1+$/.test(c)) return false;
@@ -1172,7 +1175,11 @@ async function planilhaC6(o, its, cliente, data){
   await (_c6Lib = _c6Lib || new Promise((ok,nok)=>{ if(window.maywayC6?.versao>=2) return ok(); const sc=document.createElement('script'); sc.src='vendor/c6-lote.js?v=2'; sc.onload=ok; sc.onerror=()=>{ _c6Lib=null; nok(new Error('Não consegui carregar o gerador da planilha.')); }; document.head.appendChild(sc); }));
   const ids=[...new Set(its.map(i=>i.favorecido_id).filter(Boolean))];
   let favs=[]; if(ids.length){ const {data:fv,error}=await sb.from('prem_favorecidos').select('*').in('id',ids); if(error) throw error; favs=fv||[]; }
-  const L=window.maywayC6.montarLinhas(its, favs, descC6(o.numero, cliente), data);
+  const ruins=[]; const its2=its.map(i=>{ if(i.forma_pagamento!=='pix' || !/^PIX\s*\(aleatoria\)|br\.gov\.bcb\.pix/i.test(i.dados_pagamento||'')) return i;
+    const f=favs.find(x=>x.id===i.favorecido_id); if(f && !favChaveRuim(f)) return {...i, dados_pagamento:`PIX (${f.pix_tipo}): ${f.pix_chave}`};
+    ruins.push(i.nome); return i; });
+  if(ruins.length) throw new Error(`Chave aleatória não é paga pelo C6 em lote. Troque a chave no cadastro de favorecidos (CPF, e-mail ou telefone) e gere de novo: ${ruins.join(', ')}.`);
+  const L=window.maywayC6.montarLinhas(its2, favs, descC6(o.numero, cliente), data);
   if(L.erros.length) throw new Error('Corrija antes de gerar a planilha: '+L.erros.join('; '));
   const arqs=await window.maywayC6.gerar(L);
   arqs.forEach((b,k)=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(b);
@@ -1265,6 +1272,8 @@ function vNova(){
     const itens=NOVA.itens.filter(i=>i.fav||parseValor(i.valor));
     if(!itens.length) throw new Error('Adicione ao menos um favorecido.');
     for(const i of itens){ if(!i.fav) throw new Error('Escolha o favorecido em todas as linhas.'); if(parseValor(i.valor)<=0) throw new Error('Informe o valor de todos os favorecidos.'); }
+    const ruins=itens.map(i=>(S.favs||[]).find(f=>f.id===i.fav)).filter(favChaveRuim);
+    if(ruins.length) throw new Error(`Troque a chave PIX antes de enviar (chave aleatória não é aceita): ${ruins.map(f=>f.nome).join(', ')}. Menu Favorecidos → Editar.`);
     const id=crypto.randomUUID();
     const anexo=await upload(cliente_id,id,'ordem',$('#nFile').files[0]);
     const campanha=$('#nCamp')?.value; if(!campanha) throw new Error('Escolha a campanha desta ordem. Sem campanha aprovada não é possível enviar ordens.');
@@ -1316,7 +1325,7 @@ function vFavorecidos(){
     <div class="card">${lista.length?`<div class="tblwrap"><table class="tbl"><thead><tr><th>Nome</th>${admin&&!cli?'<th>Cliente</th>':''}<th>CPF</th><th>Forma</th><th>Dados de pagamento</th><th></th></tr></thead><tbody>
       ${lista.map(f=>`<tr><td><b>${esc(f.nome)}</b>${f.cep?'':' <span class="small muted" title="Na nota fiscal é usado o endereço da empresa">· endereço da empresa</span>'}</td>${admin&&!cli?`<td>${esc(nomeCli(f.cliente_id))}</td>`:''}<td>${esc(fmtDoc(f.cpf))}</td>
         <td>${f.forma_pagamento==='pix'?'<span class="pill st-concluida">PIX</span>':'<span class="pill st-enviada">TED +'+brl(S.custoTed)+'</span>'}</td>
-        <td class="small">${esc(favDados(f).replace(/^(PIX|TED) · /,''))}</td>
+        <td class="small" style="word-break:break-all">${favChaveRuim(f)?'<b style="color:var(--bad)">⚠ Trocar chave (aleatória não é aceita)</b><br>':''}${esc(favDados(f).replace(/^(PIX|TED) · /,'').slice(0,80))}</td>
         <td class="num"><button class="btn sm" data-ed="${f.id}">Editar</button> <button class="btn sm danger" data-del="${f.id}">Remover</button></td></tr>`).join('')}
       </tbody></table></div>`:`<div class="empty">Nenhum favorecido cadastrado. Cadastre quem vai receber os pagamentos.</div>`}</div>`;
   if(admin){ $('#fvCli').value=cli||''; $('#fvCli').onchange=e=>{S.favCli=e.target.value; vFavorecidos();}; }
@@ -1367,8 +1376,9 @@ function formFav(id, clienteId, onSaved){
       <div class="f"><label>CPF</label><input id="fvCpf" required inputmode="numeric" placeholder="000.000.000-00" value="${esc(fmtDoc(f.cpf||''))}"></div></div>
       <div class="f"><label>Forma de pagamento</label>
         <select id="fvForma"><option value="pix">PIX (preferencial, sem custo)</option><option value="ted">TED (custo de ${brl(S.custoTed)})</option></select></div>
-      <div id="fvPix" class="row"><div class="f"><label>Tipo de chave</label><select id="fvPixTipo">${Object.entries(PIX_TIPOS).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></div>
-        <div class="f"><label>Chave PIX</label><input id="fvPixChave" value="${esc(f.pix_chave||'')}"></div></div>
+      ${favChaveRuim(f)?`<div class="small" style="color:var(--bad);margin:0 0 8px">⚠ Este favorecido está com chave aleatória${/br\.gov\.bcb\.pix/i.test(f.pix_chave||'')?' (código copia e cola)':''}, que não é mais aceita: o banco não paga em lote com ela. Troque por CPF, CNPJ, e-mail ou telefone.</div>`:''}
+      <div id="fvPix" class="row"><div class="f"><label>Tipo de chave</label><select id="fvPixTipo">${Object.entries(FAV_PIX_TIPOS).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></div>
+        <div class="f"><label>Chave PIX</label><input id="fvPixChave" value="${esc(favChaveRuim(f)?'':(f.pix_chave||''))}"></div></div>
       <div id="fvTed"><div class="row"><div class="f"><label>Banco (nome ou código)</label><input id="fvBanco" value="${esc(f.banco||'')}"></div>
         <div class="f"><label>Tipo de conta</label><select id="fvTipoConta"><option value="corrente">Corrente</option><option value="poupanca">Poupança</option></select></div></div>
         <div class="row"><div class="f"><label>Agência</label><input id="fvAg" value="${esc(f.agencia||'')}"></div>
@@ -1377,7 +1387,7 @@ function formFav(id, clienteId, onSaved){
       <div id="fvMsg"></div>
       <button class="btn pri" id="fvBtn">Salvar</button>
     </form>`);
-  $('#fvForma').value=f.forma_pagamento; $('#fvPixTipo').value=f.pix_tipo||'cpf'; $('#fvTipoConta').value=f.tipo_conta||'corrente';
+  $('#fvForma').value=f.forma_pagamento; $('#fvPixTipo').value=FAV_PIX_TIPOS[f.pix_tipo]?f.pix_tipo:'cpf'; $('#fvTipoConta').value=f.tipo_conta||'corrente';
   const alterna=()=>{ const pix=$('#fvForma').value==='pix'; $('#fvPix').classList.toggle('hidden',!pix); $('#fvTed').classList.toggle('hidden',pix); };
   $('#fvForma').onchange=alterna; alterna();
   $('#fvPixTipo').onchange=()=>{ if($('#fvPixTipo').value==='cpf' && !$('#fvPixChave').value) $('#fvPixChave').value=soDig($('#fvCpf').value); };
@@ -1388,7 +1398,14 @@ function formFav(id, clienteId, onSaved){
     const forma=$('#fvForma').value;
     const row={ nome:$('#fvNome').value.trim(), cpf, forma_pagamento:forma, ...lerEndereco('fe', false) };
     if(forma==='pix'){ row.pix_tipo=$('#fvPixTipo').value; row.pix_chave=$('#fvPixChave').value.trim() || (row.pix_tipo==='cpf'?cpf:'');
-      if(!row.pix_chave) throw new Error('Informe a chave PIX.'); }
+      if(!row.pix_chave) throw new Error('Informe a chave PIX.');
+      if(!FAV_PIX_TIPOS[row.pix_tipo] || /br\.gov\.bcb\.pix/i.test(row.pix_chave)) throw new Error('Chave aleatória e código copia e cola não são aceitos. Use CPF, CNPJ, e-mail ou telefone.');
+      const d=soDig(row.pix_chave);
+      if(row.pix_tipo==='cpf' && !cpfValido(d)) throw new Error('A chave CPF não é um CPF válido.');
+      if(row.pix_tipo==='cnpj' && !cnpjValido(d)) throw new Error('A chave CNPJ não é um CNPJ válido.');
+      if(row.pix_tipo==='email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.pix_chave)) throw new Error('A chave e-mail não parece um e-mail válido.');
+      if(row.pix_tipo==='telefone' && !(d.length===10||d.length===11||((d.length===12||d.length===13)&&d.startsWith('55')))) throw new Error('A chave telefone precisa ter DDD + número (ex.: 31999998888).');
+      if(row.pix_tipo==='cpf'||row.pix_tipo==='cnpj') row.pix_chave=d; if(row.pix_tipo==='email') row.pix_chave=row.pix_chave.toLowerCase(); }
     else { row.banco=$('#fvBanco').value.trim(); row.agencia=$('#fvAg').value.trim(); row.conta=$('#fvConta').value.trim(); row.tipo_conta=$('#fvTipoConta').value;
       if(!row.banco||!row.agencia||!row.conta) throw new Error('Preencha banco, agência e conta.'); }
     let res;
